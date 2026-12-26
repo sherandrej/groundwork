@@ -1,0 +1,74 @@
+---
+- name: Create the directories this role owns
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ immich_base_dir }}"
+    - "{{ immich_base_dir }}/nginx"
+    - "{{ immich_certbot_conf_dir }}"
+    - "{{ immich_certbot_www_dir }}"
+
+# The library and Postgres directories are left to Compose and the containers,
+# which create them and set their own ownership.
+- name: Deploy the compose environment file
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ immich_base_dir }}/.env"
+    owner: root
+    group: root
+    mode: "0600"    # contains DB_PASSWORD
+  no_log: true
+
+- name: Deploy the compose file
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ immich_base_dir }}/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Deploy the nginx site configuration
+  ansible.builtin.template:
+    src: nginx-immich.conf.j2
+    dest: "{{ immich_base_dir }}/nginx/immich.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload nginx
+
+- name: Open ports 80 and 443 in ufw
+  community.general.ufw:
+    rule: allow
+    port: "{{ item }}"
+    proto: tcp
+  loop:
+    - "{{ immich_http_port }}"
+    - "{{ immich_https_port }}"
+  when: immich_manage_ufw
+
+- name: Bring up the Immich stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ immich_base_dir }}"
+    state: present
+    pull: "{{ immich_compose_pull }}"
+    remove_orphans: true
+    wait: true
+
+- name: Report that a certificate still has to be issued
+  ansible.builtin.debug:
+    msg: >-
+      No certificate for {{ immich_domain }} yet, so nginx is serving the ACME
+      webroot on port {{ immich_http_port }} and answering 503 everywhere else.
+      Issue the certificate once, on the VM:
+      cd {{ immich_base_dir }} &&
+      sudo docker compose run --rm --entrypoint certbot certbot certonly
+      --webroot -w /var/www/certbot -d {{ immich_domain }}
+      --email {{ immich_certbot_email }} --agree-tos --no-eff-email
+      --key-type ecdsa
+      Add --dry-run first for a free rehearsal. Then re-run this playbook to
+      switch nginx over to HTTPS. Full runbook is in the README.
+  when: not immich_tls_ready

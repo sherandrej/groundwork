@@ -1,0 +1,19 @@
+---
+# nginx refuses to start when ssl_certificate points at a file that does not
+# exist, so the nginx template renders its TLS server block only once a
+# certificate is actually on disk. This is what makes the first deploy work
+# before the (manual) certificate issuance - see README.
+
+- name: Look for an existing Let's Encrypt certificate
+  ansible.builtin.stat:
+    # follow: true matters. live/<domain>/fullchain.pem is a symlink into
+    # ../../archive/, and stat defaults to lstat, which reports a *dangling*
+    # symlink as existing. Following it means TLS is only enabled when the real
+    # file is readable.
+    path: "{{ immich_certbot_conf_dir }}/live/{{ immich_domain }}/fullchain.pem"
+    follow: true
+  register: immich_cert_stat
+
+- name: Record whether nginx can be configured with TLS
+  ansible.builtin.set_fact:
+    immich_tls_ready: "{{ immich_cert_stat.stat.exists }}"

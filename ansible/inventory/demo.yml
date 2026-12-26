@@ -1,0 +1,20 @@
+# The host has no open SSH port: the connection is tunnelled through SSM.
+# GROUNDWORK_INSTANCE_ID is the instance_id output of infra/envs/demo.
+all:
+  children:
+    docker_hosts:
+      hosts:
+        demo:
+          ansible_host: "{{ lookup('ansible.builtin.env', 'GROUNDWORK_INSTANCE_ID') }}"
+          ansible_user: ubuntu
+          ansible_ssh_common_args: >-
+            -o ProxyCommand="aws ssm start-session --target %h
+            --document-name AWS-StartSSHSession --parameters portNumber=%p"
+          stack_payments_image: "{{ lookup('ansible.builtin.env', 'PAYMENTS_IMAGE') }}"
+          stack_grafana_admin_password: "{{ lookup('ansible.builtin.env', 'GRAFANA_ADMIN_PASSWORD') }}"
+    # Add a host here to run a personal VPN server on it.
+    vpn_servers:
+      hosts: {}
+    # Needs immich_domain, immich_certbot_email and a vaulted immich_db_password.
+    photo_servers:
+      hosts: {}

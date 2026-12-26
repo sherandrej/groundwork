@@ -1,0 +1,32 @@
+name: plan
+
+# Runs once the repository has the variables AWS_ROLE_ARN and STATE_BUCKET.
+on:
+  pull_request:
+    paths: ["infra/**"]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  plan:
+    if: vars.AWS_ROLE_ARN != '' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    defaults:
+      run: { working-directory: infra/envs/demo }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with: { tofu_version: "1.10.6" }
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: eu-central-1
+      - env:
+          STATE_BUCKET: ${{ vars.STATE_BUCKET }}
+        run: |
+          tofu init -backend-config="bucket=$STATE_BUCKET" \
+            -backend-config="key=groundwork/demo.tfstate" \
+            -backend-config="region=eu-central-1"
+          tofu plan -lock=false -no-color | tee -a "$GITHUB_STEP_SUMMARY"

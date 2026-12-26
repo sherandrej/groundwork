@@ -1,0 +1,34 @@
+groups:
+  - name: payments
+    rules:
+      - record: provider:payment_failure_ratio:rate5m
+        expr: |
+          sum by (provider) (rate(payments_total{status="failed"}[5m]))
+            /
+          sum by (provider) (rate(payments_total[5m]))
+
+      # The traffic floor keeps one failed payment at night from paging anyone.
+      - alert: PaymentFailureRatioHigh
+        expr: |
+          provider:payment_failure_ratio:rate5m > 0.05
+            and
+          sum by (provider) (rate(payments_total[5m])) > 0.1
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.provider }}: {{ $value | humanizePercentage }} of payments fail"
+
+      # A silent provider produces no failures, so the ratio alone misses it.
+      - alert: PaymentsStopped
+        expr: sum by (provider) (rate(payments_total[10m])) == 0
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.provider }}: no payments for 10 minutes"
+
+      - alert: PaymentsServiceDown
+        expr: up{job="payments"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Prometheus cannot scrape the payments service"

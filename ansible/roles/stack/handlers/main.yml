@@ -1,0 +1,8 @@
+---
+# Bind-mounted files are not part of the container definition, so compose
+# does not notice when only their content changes.
+- name: Restart monitoring
+  community.docker.docker_compose_v2:
+    project_src: "{{ stack_dir }}"
+    services: [prometheus, alertmanager, grafana]
+    state: restarted

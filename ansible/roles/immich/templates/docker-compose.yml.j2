@@ -1,0 +1,136 @@
+{{ ansible_managed | comment }}
+# Rendered from roles/immich/templates/docker-compose.yml.j2 - do not edit on the host.
+#
+# The four Immich services below track upstream's release compose file:
+#   https://github.com/immich-app/immich/releases/latest/download/docker-compose.yml
+# with one change: immich-server does NOT publish port 2283, so Immich is only
+# reachable through the nginx TLS terminator defined further down.
+
+name: immich
+
+services:
+  immich-server:
+    container_name: immich_server
+    image: ghcr.io/immich-app/immich-server:${IMMICH_VERSION:-release}
+    volumes:
+      # Do not edit the next line. To change the media storage location, change
+      # immich_upload_location in the role variables instead.
+      - ${UPLOAD_LOCATION}:/data
+      - ./cache:/cache
+      - /etc/localtime:/etc/localtime:ro
+    env_file:
+      - .env
+    depends_on:
+      - redis
+      - database
+    restart: always
+    healthcheck:
+      disable: false
+
+  immich-machine-learning:
+    container_name: immich_machine_learning
+    image: ghcr.io/immich-app/immich-machine-learning:${IMMICH_VERSION:-release}
+    volumes:
+      - model-cache:/cache
+    env_file:
+      - .env
+    restart: always
+    healthcheck:
+      disable: false
+
+  redis:
+    container_name: immich_redis
+    image: {{ immich_redis_image }}
+    healthcheck:
+      test: redis-cli ping | grep -q PONG || exit 1
+    restart: always
+
+  database:
+    container_name: immich_postgres
+    image: {{ immich_postgres_image }}
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_DB: ${DB_DATABASE_NAME}
+      POSTGRES_INITDB_ARGS: '--data-checksums'
+      # Uncomment if the database is not stored on an SSD
+      # DB_STORAGE_TYPE: 'HDD'
+    volumes:
+      # Do not edit the next line. To change the database storage location,
+      # change immich_db_data_location in the role variables instead.
+      - ${DB_DATA_LOCATION}:/var/lib/postgresql/data
+    shm_size: 128mb
+    restart: always
+    healthcheck:
+      disable: false
+
+  # TLS termination and reverse proxy.
+  #
+  # Note there is deliberately no depends_on for immich-server: the nginx config
+  # resolves the upstream through Docker's embedded DNS at request time, so nginx
+  # starts even when Immich is down. That keeps port 80 - and therefore ACME
+  # renewal - working regardless of the app's state.
+  nginx:
+    container_name: immich_nginx
+    image: {{ immich_nginx_image }}
+    ports:
+      - '{{ immich_http_port }}:80'
+      - '{{ immich_https_port }}:443'
+    volumes:
+      # Mount the DIRECTORY, not ./nginx/immich.conf directly. A single-file bind
+      # mount binds the file's inode, and Ansible's template module replaces the
+      # file atomically (write temp + rename), which allocates a new inode. The
+      # container would keep serving the original file forever - config changes
+      # would appear on the host while nginx -t and nginx -s reload both silently
+      # validated and reloaded the stale copy. nginx.conf includes conf.d/*.conf,
+      # so immich.conf is picked up, and the image's default.conf is shadowed.
+      - ./nginx:/etc/nginx/conf.d:ro
+      # Read-only: nginx only reads certificates and challenge files, certbot writes them.
+      - ./certbot/conf:/etc/letsencrypt:ro
+      - ./certbot/www:/var/www/certbot:ro
+    # Reload periodically so a renewed certificate is picked up without a restart.
+    # certbot cannot do this itself - there is no nginx binary in its image, which
+    # is why the widely copied "--post-hook 'nginx -s reload'" does not work.
+    # $${!} is escaped for compose: the container sees ${!}, the last background PID.
+    command:
+      - /bin/sh
+      - -c
+      - |
+        while :; do sleep {{ immich_nginx_reload_interval }} & wait $${!}; nginx -s reload; done &
+        nginx -g 'daemon off;'
+    restart: always
+
+  # Certificate renewal only. The first issuance is a one-off manual step - see
+  # the README. Until a certificate exists, "certbot renew" is a harmless no-op
+  # that reports "no renewals were attempted" and exits 0.
+  #
+  # The entrypoint has to be overridden because the image's own entrypoint is the
+  # certbot binary, which cannot run a shell loop. Consequence: the manual
+  # issuance command must put it back with --entrypoint certbot.
+  certbot:
+    container_name: immich_certbot
+    image: {{ immich_certbot_image }}
+    volumes:
+      - ./certbot/conf:/etc/letsencrypt
+      - ./certbot/www:/var/www/certbot
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        trap exit TERM
+        while :; do
+          certbot renew --webroot -w /var/www/certbot --quiet
+          sleep {{ immich_certbot_renew_interval }} & wait $${!}
+        done
+    depends_on:
+      - nginx
+    restart: always
+
+# No networks: block on purpose. Compose puts every service in this file on one
+# default network automatically, where they reach each other by service name
+# (nginx -> immich-server, immich-server -> database / redis). Declaring a custom
+# network with a fixed subnet only added a "Pool overlaps with other one" failure
+# mode for no benefit.
+
+volumes:
+  model-cache:

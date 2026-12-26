@@ -1,0 +1,33 @@
+---
+# nginx/immich.conf is a bind mount, so it is not part of the container spec and
+# docker_compose_v2 will not restart nginx when only that file changes. These
+# handlers are what actually applies a config change.
+#
+# Handlers flush at the end of the play, i.e. after "compose up" has created the
+# container, so nginx is guaranteed to be running by the time they fire.
+#
+# tty: false is the equivalent of "docker compose exec -T". The module defaults
+# to true, which fails when there is no TTY attached, as is the case over an
+# Ansible connection.
+
+- name: Validate nginx configuration
+  community.docker.docker_compose_v2_exec:
+    project_src: "{{ immich_base_dir }}"
+    service: nginx
+    argv:
+      - nginx
+      - -t
+    tty: false
+  changed_when: false      # a config test changes nothing
+  listen: reload nginx
+
+- name: Reload nginx
+  community.docker.docker_compose_v2_exec:
+    project_src: "{{ immich_base_dir }}"
+    service: nginx
+    argv:
+      - nginx
+      - -s
+      - reload
+    tty: false
+  listen: reload nginx

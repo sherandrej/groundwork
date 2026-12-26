@@ -1,0 +1,20 @@
+---
+- name: Docker hosts running the monitored payments stack
+  hosts: docker_hosts
+  become: true
+  roles:
+    - docker
+    - stack
+
+- name: WireGuard servers
+  hosts: vpn_servers
+  become: true
+  roles:
+    - wireguard
+
+- name: Immich photo servers
+  hosts: photo_servers
+  become: true
+  roles:
+    - docker
+    - immich

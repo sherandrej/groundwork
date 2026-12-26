@@ -1,0 +1,31 @@
+---
+- name: Install WireGuard
+  ansible.builtin.apt:
+    name: [wireguard, nftables]
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Enable IPv4 forwarding
+  ansible.posix.sysctl:
+    name: net.ipv4.ip_forward
+    value: "1"
+    sysctl_file: /etc/sysctl.d/99-wireguard.conf
+
+# Generated on the server and never read back, so it cannot reach a log.
+- name: Generate the server key
+  ansible.builtin.shell:
+    cmd: umask 077 && wg genkey > /etc/wireguard/server.key
+    creates: /etc/wireguard/server.key
+
+- name: Write the interface configuration
+  ansible.builtin.template:
+    src: wg0.conf.j2
+    dest: /etc/wireguard/wg0.conf
+    mode: "0600"
+  notify: Restart WireGuard
+
+- name: Enable WireGuard
+  ansible.builtin.systemd:
+    name: wg-quick@wg0
+    state: started
+    enabled: true

@@ -1,0 +1,23 @@
+---
+galaxy_info:
+  role_name: immich
+  author: sherandrej
+  description: >-
+    Deploys Immich behind an nginx TLS terminator with a certbot container that
+    automatically renews the Let's Encrypt certificate. Everything runs from a
+    single docker-compose file. Docker Engine and the compose plugin are
+    expected to be present already.
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - noble
+  galaxy_tags:
+    - immich
+    - docker
+    - nginx
+    - letsencrypt
+    - certbot
+
+dependencies: []

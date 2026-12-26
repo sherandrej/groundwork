@@ -1,0 +1,15 @@
+# Routes by severity. The receivers are empty on purpose: add your own
+# slack_configs or webhook_configs, with the URL read from a file.
+route:
+  receiver: default
+  group_by: [alertname, provider]
+  group_wait: 30s
+  repeat_interval: 4h
+  routes:
+    - matchers: ['severity="critical"']
+      receiver: on-call
+      repeat_interval: 30m
+
+receivers:
+  - name: default
+  - name: on-call

@@ -1,0 +1,17 @@
+{{ ansible_managed | comment }}
+[Interface]
+Address = {{ wireguard_address }}
+ListenPort = {{ wireguard_port }}
+PostUp = wg set %i private-key /etc/wireguard/server.key
+# Own table, so bringing the tunnel down leaves Docker's rules alone.
+PostUp = nft add table ip wireguard
+PostUp = nft 'add chain ip wireguard postrouting { type nat hook postrouting priority srcnat; }'
+PostUp = nft add rule ip wireguard postrouting ip saddr {{ wireguard_subnet }} oifname {{ wireguard_wan_interface }} masquerade
+PostDown = nft delete table ip wireguard
+{% for peer in wireguard_peers %}
+
+[Peer]
+# {{ peer.name }}
+PublicKey = {{ peer.public_key }}
+AllowedIPs = {{ peer.ip }}/32
+{% endfor %}

@@ -1,0 +1,8 @@
+---
+wireguard_port: 51820
+wireguard_address: 10.8.0.1/24
+wireguard_subnet: 10.8.0.0/24
+wireguard_wan_interface: "{{ ansible_facts['default_ipv4']['interface'] }}"
+# Clients generate their own keys and hand over only the public one:
+#   - { name: laptop, public_key: "...", ip: 10.8.0.2 }
+wireguard_peers: []

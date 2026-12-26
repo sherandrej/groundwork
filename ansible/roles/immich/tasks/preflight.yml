@@ -1,0 +1,120 @@
+---
+# This role deliberately installs nothing. Fail early and explicitly instead of
+# letting a missing prerequisite surface as a confusing error further down.
+#
+# Every check here uses the Docker CLI rather than community.docker's
+# API-based modules, because those need the Docker SDK for Python on the target.
+# docker_compose_v2 shells out to the CLI, so the target needs no Python deps.
+
+- name: Assert the target is a Debian-family host
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['os_family'] == 'Debian'
+    fail_msg: >-
+      This role is written for Ubuntu 24.04 (Debian family), but the target
+      reports {{ ansible_facts['distribution'] }}
+      {{ ansible_facts['distribution_version'] }}. The container stack itself is
+      portable; the ufw task and the documented paths are not.
+    quiet: true
+
+- name: Assert the required variables are set
+  ansible.builtin.assert:
+    that:
+      - immich_domain | length > 0
+      - immich_certbot_email | length > 0
+    fail_msg: >-
+      immich_domain and immich_certbot_email must both be set - certbot needs the
+      domain to request a certificate for and an address to register with.
+    quiet: true
+
+- name: Assert the database password is defined
+  ansible.builtin.assert:
+    that:
+      - immich_db_password is defined
+      - immich_db_password | default('', true) | string | length > 0
+    fail_msg: >-
+      immich_db_password is not set. It normally comes from
+      vault_immich_db_password in group_vars/immich/vault.yml. Create it with:
+      ansible-vault create group_vars/immich/vault.yml
+    quiet: true
+
+# Deliberately not no_log: the message below reports only the length and two
+# booleans, never the password itself, so a failure is actually actionable.
+# Note \Z rather than $ - in Python regexes $ also matches just before a
+# trailing newline, so a password ending in "\n" would pass a $-anchored check
+# and then corrupt the .env file it gets written into.
+- name: Assert the database password is long enough and uses a safe alphabet
+  ansible.builtin.assert:
+    that:
+      - immich_db_password | string | length >= 16
+      - immich_db_password | string is match('^[A-Za-z0-9]+\Z')
+    fail_msg: >-
+      vault_immich_db_password is unusable.
+      Length is {{ immich_db_password | string | length }} (needs >= 16).
+      Alphanumeric-only is
+      {{ immich_db_password | string is match('^[A-Za-z0-9]+\Z') }} (needs true).
+      Has leading/trailing whitespace:
+      {{ immich_db_password | string != immich_db_password | string | trim }}.
+      Immich only supports A-Za-z0-9 in DB_PASSWORD - anything else breaks the
+      Postgres connection string, and a stray newline corrupts the .env file.
+      Inspect what you stored with:
+      ansible-vault view group_vars/immich/vault.yml
+      Regenerate a good one with:
+      LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 32
+    quiet: true
+
+# The read-only commands below set check_mode: false. Under --check the command
+# module skips execution and returns an empty stdout, which would make the
+# version assert fail and the nginx/port checks see nothing.
+- name: Get the docker compose plugin version
+  ansible.builtin.command: docker compose version --short
+  register: immich_compose_version
+  changed_when: false
+  check_mode: false
+
+- name: Assert the docker compose plugin is new enough
+  ansible.builtin.assert:
+    that:
+      - immich_compose_version.stdout is version('2.18.0', '>=')
+    fail_msg: >-
+      docker compose {{ immich_compose_version.stdout }} is too old.
+      community.docker hardcodes MINIMUM_COMPOSE_VERSION = 2.18.0, so the deploy
+      would fail later with a less obvious message.
+    quiet: true
+
+- name: Check whether our own nginx container already exists
+  ansible.builtin.command:
+    argv:
+      - docker
+      - ps
+      - --all
+      - --quiet
+      - --filter
+      - name=^immich_nginx$
+  register: immich_nginx_exists
+  changed_when: false
+  check_mode: false
+
+- name: Look for a foreign process holding port 80 or 443
+  ansible.builtin.command:
+    argv:
+      - ss
+      - -Hltn
+      - sport = :{{ immich_http_port }} or sport = :{{ immich_https_port }}
+  register: immich_port_check
+  changed_when: false
+  check_mode: false
+  when: immich_nginx_exists.stdout | trim | length == 0
+
+- name: Assert ports 80 and 443 are free before the first deploy
+  ansible.builtin.assert:
+    that:
+      - immich_port_check.stdout | trim | length == 0
+    fail_msg: >-
+      Something is already listening on port {{ immich_http_port }} or
+      {{ immich_https_port }}, so nginx will not be able to bind:
+      {{ immich_port_check.stdout | trim }}
+      Stop the conflicting service first, for example:
+      systemctl disable --now nginx
+    quiet: true
+  when: immich_nginx_exists.stdout | trim | length == 0

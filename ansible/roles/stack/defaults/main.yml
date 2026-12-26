@@ -1,0 +1,8 @@
+---
+stack_dir: /opt/groundwork
+stack_repo_root: "{{ playbook_dir }}/.."
+stack_failure_rate: 0.01
+stack_simulate_rps: 5
+# No defaults on purpose, both must be passed in:
+#   stack_payments_image: image reference with a digest
+#   stack_grafana_admin_password: from the environment or Ansible Vault

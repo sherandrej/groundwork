@@ -1,0 +1,57 @@
+---
+# --- layout on the target host -------------------------------------------
+immich_base_dir: /opt/immich
+immich_upload_location: "{{ immich_base_dir }}/library"
+immich_db_data_location: "{{ immich_base_dir }}/postgres"
+immich_certbot_conf_dir: "{{ immich_base_dir }}/certbot/conf"
+immich_certbot_www_dir: "{{ immich_base_dir }}/certbot/www"
+
+# --- image versions (checked 2026-12-26) ---------------------------------
+immich_version: v4.0.1                        # pinned upstream release
+immich_nginx_image: nginx:1.30-alpine         # current stable-alpine
+immich_certbot_image: certbot/certbot:v5.7.0
+
+# Digest-pinned by upstream Immich, kept in sync with their release compose file:
+# https://github.com/immich-app/immich/releases/latest/download/docker-compose.yml
+immich_redis_image: >-
+  docker.io/valkey/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7
+# Upstream pins Postgres by tag only; the digest is added here. Never change the
+# Postgres major version by just editing this: the plain image refuses to start on
+# an older data directory. Run upstream's "-upgrade" image once first and take a backup before it.
+immich_postgres_image: >-
+  ghcr.io/immich-app/postgres:19-vectorchord1.5.0@sha256:a1c18549fff597b92a7b7dbe25aac3f0a284195b2ca49d89a5fb15a1a226e0c3
+
+# --- application ----------------------------------------------------------
+immich_domain: ""          # required, for example photos.example.com
+immich_tz: Etc/UTC
+immich_db_username: postgres
+immich_db_database_name: immich
+# immich_db_password has no default on purpose - it must come from the vault.
+
+# --- TLS / ACME -----------------------------------------------------------
+immich_certbot_email: ""   # required, the ACME account address
+immich_certbot_renew_interval: 12h    # how often the certbot loop tries to renew
+immich_nginx_reload_interval: 6h      # how often nginx reloads to pick up a new cert
+immich_hsts_max_age: 63072000         # 2 years
+
+# --- networking -----------------------------------------------------------
+immich_http_port: 80
+immich_https_port: 443
+
+# Which proxies Immich trusts X-Forwarded-For from, so it logs real client IPs
+# instead of the nginx container's address. Compose assigns the network subnet
+# dynamically, so this covers the private ranges Docker picks from. Safe here
+# because Immich is not reachable except through nginx on the same network.
+immich_trusted_proxies: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+
+# --- behaviour ------------------------------------------------------------
+# Off by default: Docker publishes ports via its own iptables chain and bypasses
+# ufw's INPUT chain, so ufw rules for published container ports are largely
+# cosmetic. Use the cloud provider's security group instead. See README.
+immich_manage_ufw: false
+
+# Image pull policy handed to docker compose. "missing" only pulls images that
+# are not present locally, which is all a version bump needs: every image above
+# is pinned to an exact tag or digest, so a bumped value is by definition not
+# present yet. Set to "always" only to force a re-pull of an unchanged pin.
+immich_compose_pull: missing

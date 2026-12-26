@@ -1,0 +1,101 @@
+{{ ansible_managed | comment }}
+# Rendered from roles/immich/templates/nginx-immich.conf.j2 - do not edit on the host.
+{% if immich_tls_ready %}
+# State: certificate present, serving HTTPS.
+{% else %}
+# State: no certificate yet, HTTP-only. Issue one and re-run the playbook.
+{% endif %}
+
+# Docker's embedded DNS. Resolving the upstream at request time rather than at
+# startup keeps nginx - and therefore ACME renewal - alive when immich-server is
+# down. With a literal proxy_pass target, nginx would refuse to start with
+# "host not found in upstream" and take TLS renewal down with the app.
+resolver 127.0.0.11 valid=30s ipv6=off;
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name {{ immich_domain }};
+
+    # Scoped to acme-challenge only. A broader /.well-known/ location would
+    # shadow /.well-known/immich, which the mobile app uses for discovery.
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+        default_type "text/plain";
+    }
+
+{% if immich_tls_ready %}
+    location / {
+        return 301 https://$host$request_uri;
+    }
+{% else %}
+    # Immich is deliberately not served over plaintext HTTP.
+    location / {
+        default_type text/plain;
+        return 503 "Immich: waiting for TLS certificate issuance\n";
+    }
+{% endif %}
+}
+{% if immich_tls_ready %}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name {{ immich_domain }};
+
+    ssl_certificate     /etc/letsencrypt/live/{{ immich_domain }}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/{{ immich_domain }}/privkey.pem;
+
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+    ssl_session_cache shared:ImmichTLS:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+
+    # No ssl_stapling on purpose: Let's Encrypt dropped OCSP URLs from its
+    # certificates in May 2025 and shut down its responders on 2025-08-06, so
+    # stapling now only produces log noise. Only ECDHE ciphers are enabled, so
+    # no ssl_dhparam is needed either.
+
+    # Immich v4 enables helmet by default and sends its own HSTS header. Drop it so
+    # that clients see only the one set here.
+    proxy_hide_header Strict-Transport-Security;
+    add_header Strict-Transport-Security "max-age={{ immich_hsts_max_age }}" always;
+
+    # --- Immich reverse proxy requirements, per docs.immich.app ---
+
+    # allow large file uploads
+    client_max_body_size 50000M;
+
+    # disable buffering uploads to prevent OOM on the proxy and make uploads faster
+    proxy_request_buffering off;
+
+    # increase body buffer to avoid limiting upload speed
+    client_body_buffer_size 1024k;
+
+    proxy_set_header Host              $host;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+    proxy_http_version 1.1;
+    proxy_redirect     off;
+
+    # Long timeouts: without these, large video uploads from the phone are cut
+    # off (HTTP 499) after the default 60s.
+    proxy_read_timeout 600s;
+    proxy_send_timeout 600s;
+    send_timeout       600s;
+
+    location / {
+        set $immich_upstream http://immich-server:2283;
+        proxy_pass $immich_upstream;
+
+        # websockets, for live updates in the web UI
+        proxy_set_header Upgrade    $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+}
+{% endif %}

@@ -1,0 +1,46 @@
+---
+- name: Check the required variables
+  ansible.builtin.assert:
+    that:
+      - stack_payments_image is defined
+      - "'@sha256:' in stack_payments_image"
+      - stack_grafana_admin_password | default('') | length >= 12
+    fail_msg: >-
+      Set stack_payments_image to an image pinned by digest and
+      stack_grafana_admin_password to at least 12 characters.
+
+- name: Create the stack directory
+  ansible.builtin.file:
+    path: "{{ stack_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Copy the compose file
+  ansible.builtin.copy:
+    src: "{{ stack_repo_root }}/compose.yaml"
+    dest: "{{ stack_dir }}/compose.yaml"
+    mode: "0644"
+
+- name: Copy the monitoring configuration
+  ansible.builtin.copy:
+    src: "{{ stack_repo_root }}/monitoring"
+    dest: "{{ stack_dir }}/"
+    mode: "0644"
+    directory_mode: "0755"
+  notify: Restart monitoring
+
+- name: Write the environment file
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ stack_dir }}/.env"
+    mode: "0600"
+  no_log: true
+
+- name: Start the stack and wait until it is healthy
+  community.docker.docker_compose_v2:
+    project_src: "{{ stack_dir }}"
+    build: never
+    pull: missing
+    remove_orphans: true
+    wait: true
+    wait_timeout: 120
