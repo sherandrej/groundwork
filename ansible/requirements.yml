@@ -1,7 +1,14 @@
+# Installed from GitHub so that CI does not depend on Ansible Galaxy being up.
 collections:
-  - name: community.docker
-    version: "5.0.0"
-  - name: ansible.posix
-    version: "2.1.0"
-  - name: community.general
-    version: "11.2.1"
+  - name: https://github.com/ansible-collections/community.docker.git
+    type: git
+    version: 02f787a93044b0be7196b5bde36da3c874ee144b # 5.0.0
+  - name: https://github.com/ansible-collections/ansible.posix.git
+    type: git
+    version: e54b8bf68f583f2324861a8cb113d4f1bb20f3de # 2.1.0
+  - name: https://github.com/ansible-collections/community.general.git
+    type: git
+    version: 48c50fa33536cab000b9ce89461341bad13a8176 # 11.2.1
+  - name: https://github.com/ansible-collections/community.library_inventory_filtering.git
+    type: git
+    version: 5f70dd8678885157cb186e8b64382a30cab3e12f # 1.1.5
